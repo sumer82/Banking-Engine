@@ -1,0 +1,47 @@
+# Java / Spring Boot
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+.mvn/wrapper/maven-wrapper.jar
+
+# Node / React
+node_modules/
+build/
+.eslintcache
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*.swn
+.project
+.classpath
+.settings/
+*.sublime-project
+*.sublime-workspace
+
+# OS
+.DS_Store
+desktop.ini
+thumbs.db
+
+# Secrets and Config
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+twilio.txt
+*.jks
+*.p12
+*.pem
+
+# Docker
+.docker_data/

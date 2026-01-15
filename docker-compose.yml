@@ -1,0 +1,189 @@
+# 🏦 Mini Bank Application Docker Compose Configuration
+# 
+# ⚠️  DATA PRESERVATION NOTICE:
+# - Use 'docker-compose stop' to stop services and preserve data
+# - Use 'docker-compose start' to restart stopped services
+# - Use 'docker-compose down' to remove containers but keep data
+# - NEVER use 'docker-compose down -v' unless you want to lose all data!
+#
+# 🚀 Quick Start: Run 'quick-start.bat' or 'manage-services.bat'
+#
+#version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: postgres
+    environment:
+      POSTGRES_DB: bank_user_db
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - bank-net
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - bank-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    depends_on:
+      - zookeeper
+    networks:
+      - bank-net
+
+  eurekaserver:
+    build: ./backend/eureka-server
+    container_name: eurekaserver
+    ports:
+      - "8761:8761"
+    environment:
+      - SERVER_PORT=8761
+      - EUREKA_CLIENT_REGISTER_WITH_EUREKA=false
+      - EUREKA_CLIENT_FETCH_REGISTRY=false
+    networks:
+      - bank-net
+    depends_on:
+      - postgres
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  configserver:
+    build: ./backend/config-server
+    container_name: configserver
+    ports:
+      - "8888:8888"
+    networks:
+      - bank-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8888/user-service/default"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  gatewayservice:
+    build: ./backend/gateway-service
+    container_name: gatewayservice
+    ports:
+      - "8080:8080"
+    environment:
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eurekaserver:8761/eureka/
+      - SPRING_CLOUD_GATEWAY_GLOBALCORS_CORS_CONFIGURATIONS_[/**]_ALLOWED_ORIGINS=http://localhost:3000,http://frontend:80
+      - CONFIG_SERVER_URL=http://configserver:8888
+      - JWT_SECRET=${JWT_SECRET}
+      - INTER_SERVICE_SECRET=${INTER_SERVICE_SECRET}
+    networks:
+      - bank-net
+    depends_on:
+      eurekaserver:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  userservice:
+    build: ./backend/user-service
+    container_name: userservice
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/bank_user_db
+      - SPRING_DATASOURCE_USERNAME=${DB_USERNAME}
+      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD}
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eurekaserver:8761/eureka/
+      - GATEWAY_IP=gatewayservice
+      - CONFIG_SERVER_URL=http://configserver:8888
+      - JWT_SECRET=${JWT_SECRET}
+      - INTER_SERVICE_SECRET=${INTER_SERVICE_SECRET}
+    networks:
+      - bank-net
+    depends_on:
+      eurekaserver:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  positionservice:
+    build: ./backend/position-service
+    container_name: positionservice
+    ports:
+      - "8082:8082"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/bank_user_db
+      - SPRING_DATASOURCE_USERNAME=${DB_USERNAME}
+      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eurekaserver:8761/eureka/
+      - GATEWAY_IP=gatewayservice
+      - CONFIG_SERVER_URL=http://configserver:8888
+      - INTER_SERVICE_SECRET=${INTER_SERVICE_SECRET}
+    networks:
+      - bank-net
+    depends_on:
+      eurekaserver:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  notification-service:
+    build: ./backend/notification-service
+    container_name: notification-service
+    ports:
+      - "8083:8081"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/bank_user_db
+      - SPRING_DATASOURCE_USERNAME=${DB_USERNAME}
+      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eurekaserver:8761/eureka/
+      - SERVER_PORT=8081
+      - CONFIG_SERVER_URL=http://configserver:8888
+      - MAIL_USERNAME=${MAIL_USERNAME}
+      - MAIL_PASSWORD=${MAIL_PASSWORD}
+    networks:
+      - bank-net
+    depends_on:
+      kafka:
+        condition: service_started
+      eurekaserver:
+        condition: service_healthy
+      configserver:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend/bank
+    container_name: frontend
+    ports:
+      - "3000:80"
+    networks:
+      - bank-net
+    depends_on:
+      - gatewayservice
+
+volumes:
+  postgres_data:
+
+networks:
+  bank-net:
